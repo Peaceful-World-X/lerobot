@@ -1,0 +1,16 @@
+# Cytobot Gripper Configuration
+gripper:
+  debug: False
+  device_index: 0
+  actuator_id: 1
+  log_out: "file"
+
+  smooth: 0.80        # 连续模式，平滑滤波
+  pct_tog: 0.5        # 切换模式，切换所需的开度阈值
+  pct_dur: 0.1        # 切换模式，切换所需的开度维持时长
+
+  pct_min: 0.00       # 最小开度，默认不限制
+  vel_max: 0.00       # 最大速度，默认不限制
+  tor_max: 0.00       # 最大力矩，默认不限制
+
+

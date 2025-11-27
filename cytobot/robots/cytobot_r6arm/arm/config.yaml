@@ -1,0 +1,41 @@
+# Cytobot R6Arm Configuration
+r6arm:
+  debug: False
+  arm_ip: "127.0.0.1"
+  arm_port: 5555
+  log_out: "both"
+
+  joint_tol: 2.0    # 关节角度变化过滤
+  ee_tol:  0.1      # 末端位姿变化过滤
+  vel_fac: 0.1      # 速度因子
+  joint_init: [0, 60, 90, -90, 0, 60] # 初始关节角度（角度制）
+  ee_offset: [0.0, 0.0, 0.1, 0.0, 0.0, 0.0]        # 末端执行器偏移
+
+  ee_limit:         # 末端执行器位置限制 [x, y, z]，每个轴为 [low, high]（单位：米）,  x 向前, y 向上, z 向右
+    - [0.1, 2.0]    # x: 前后范围
+    - [-0.5, 2.0]   # y: 上下范围
+    - [-1.0, 1.0]   # z: 左右范围
+
+  joint_limit:      # 关节角度限制，每个关节为 [low, high]（单位：度）
+    - [-175, 175]   # joint1
+    - [-90, 90]     # joint2
+    - [-175, 175]   # joint3
+    - [-175, 175]   # joint4
+    - [-110, 110]   # joint5
+    - [-100, 100]   # joint6 175
+
+
+gripper:
+  debug: False
+  device_index: 0
+  actuator_id: 1
+  log_out: "file"
+
+  smooth: 0.80        # 连续模式，平滑滤波
+  pct_tog: 0.5        # 切换模式，切换所需的开度阈值
+  pct_dur: 0.1        # 切换模式，切换所需的开度维持时长
+
+  pct_min: 0.00       # 最小开度，默认不限制
+  vel_max: 0.00       # 最大速度，默认不限制
+  tor_max: 0.00       # 最大力矩，默认不限制
+

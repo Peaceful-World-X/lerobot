@@ -1,0 +1,39 @@
+leapmotion2:
+  debug: True
+  log_out: "both"
+  hand_type: "right"              # 追踪手型："right"右手 | "left"左手
+  conf_thresh: 0.5                # 追踪置信度阈值
+
+  # 手势识别
+  pinch_threshold: 20.0           # 捏合手势阈值：拇指与食指距离<20mm时判定为捏合
+
+  # 大小缩放 - 模式1（普通模式）
+  pos_scale: 1.25                 # 位置缩放
+  lin_scale: 1.00                 # 线速度缩放
+  rot_scale: 1.00                 # 旋转缩放
+  ang_scale: 0.5                  # 角速度缩放
+
+  # 大小缩放 - 模式2（精细控制模式）
+  pos_scale_mode2: 0.3            # 位置缩放（精细）
+  lin_scale_mode2: 0.3            # 线速度缩放（精细）
+  rot_scale_mode2: 0.3            # 旋转缩放（精细）
+  ang_scale_mode2: 0.2            # 角速度缩放（精细）
+
+  # 空间变换、空间限制
+  hand_to_robot_matrix:
+    - [0, 0, -1, 0]
+    - [0, 1, 0, 0]
+    - [1, 0, 0, 0]
+    - [0, 0, 0, 1]
+  robot_workspace_min: [0.2, -0.3, 0.1]
+  robot_workspace_max: [0.6, 0.3, 0.5]
+
+  # 滤波与异常检测
+  filter_window_size: 5           # 滑动窗口大小：用于位置/速度/旋转的均值滤波
+  pos_jump_thresh: 0.1            # 位置跳变阈值：相邻帧位移>0.1米时判定为异常并丢弃
+  rot_jump_thresh: 0.5            # 旋转跳变阈值：相邻帧旋转>0.5弧度时判定为异常并丢弃
+  lin_vel_deadzone: 0.02          # 线速度死区：速度<0.02m/s时归零，消除手部微小抖动
+  ang_vel_deadzone: 0.05          # 角速度死区：角速度<0.05rad/s时归零，消除旋转抖动
+
+
+
