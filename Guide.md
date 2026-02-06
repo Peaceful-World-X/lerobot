@@ -300,49 +300,19 @@ python -m lerobot.async_inference.robot_client
 ```
 
 
-## 6. WebSocket 策略服务器-----------------------------------------------------------------------------------------------------------------
-[lerobot_serve_policy.py](src/lerobot/scripts/lerobot_serve_policy.py)
+## 6. WebSocket 策略服务器（OpenPI 协议）---------------------------------------------------------------------------------------------------
 [websocket_policy_server.py](src/lerobot/serving/websocket_policy_server.py)
 
-`lerobot-serve-policy` 提供 OpenPI 兼容的 WebSocket 接口，支持所有 LeRobot 策略（SmolVLA、ACT、Diffusion、Pi0等）。
-策略服务器（远程GPU）→ LeRobot推理 → WebSocket传输 → openpi-client → 机器人执行
+通过 `python -m lerobot.serving.websocket_policy_server` 启动 OpenPI 兼容的 WebSocket 服务，支持 SmolVLA、ACT、Diffusion 等策略。
+策略服务器（本机或远程）→ LeRobot 推理 → WebSocket → openpi-client → 机器人执行。
+**Mac**：无 CUDA，使用 `--policy.device=mps`（Apple Silicon）或 `--policy.device=cpu`；checkpoint 中若为 `cuda` 会自动回退到 MPS/CPU。
 
 ### 服务端
 ```bash
-lerobot-serve-policy \
-  # ============== 服务器配置 ==============
-  --host=0.0.0.0                                               # [可选|Default:0.0.0.0] 监听地址
-  --port=8000                                                  # [可选|Default:8000] 监听端口
-  # ============== 策略配置 ==============
-  --policy.path=lerobot/smolvla_base                           # [必选] 模型路径（HF Hub或本地）
-  --policy.type=smolvla                                        # [可选] 策略类型：act|diffusion|smolvla|pi0|groot等
-  --policy.device=cuda                                         # [可选|Default:cuda] 推理设备
-  # ============== 策略推理参数 ==============
-  --policy.chunk_size=8                                        # [可选] 动作块大小
-  --policy.n_action_steps=10                                   # [可选] 每次调用的动作步数
-  --policy.num_steps=6                                         # [可选] 解码步数（Diffusion/VLA）
-  --policy.use_cache=true                                      # [可选] 启用注意力缓存
-  --policy.seed=42                                             # [可选] 随机种子（确保推理可复现）
-  # ============== 调试选项 ==============
-  --debug                                                      # [可选] 启用调试模式
-  --log-level=INFO                                             # [可选|Default:INFO] 日志级别
-
-# 示例：SmolVLA 模型
-lerobot-serve-policy \
-  --policy.path=lerobot/smolvla_base \
-  --policy.type=smolvla \
+PYTHONPATH=src python -m lerobot.serving.websocket_policy_server \
   --host=0.0.0.0 \
-  --port=8000
-
-# 示例：本地ACT模型
-lerobot-serve-policy \
-  --policy.path=./outputs/train/act_aloha/checkpoints/010000/pretrained_model \
-  --policy.type=act \
-  --port=8000
-
-# 示例：自定义推理参数
-lerobot-serve-policy \
-  --policy.path=/home/results/smolvla/080000/pretrained_model \
+  --port=8011 \
+  --policy.path=/path/to/pretrained_model \
   --policy.type=smolvla \
   --policy.device=mps \
   --policy.num_steps=6 \
@@ -352,18 +322,51 @@ lerobot-serve-policy \
   --policy.seed=42
 ```
 
-### 客户端
-```python
-pip install openpi-client
+**示例：SmolVLA 本地 checkpoint（Mac MPS）**
+```bash
+PYTHONPATH=src python -m lerobot.serving.websocket_policy_server \
+  --host=0.0.0.0 \
+  --port=8011 \
+  --policy.path=/Users/cytoderm-02/code/models/smolvla/080000/pretrained_model \
+  --policy.device=mps \
+  --policy.num_steps=6 \
+  --policy.chunk_size=8 \
+  --policy.n_action_steps=10 \
+  --policy.use_cache=true \
+  --policy.seed=42
+```
 
+**示例：Linux CUDA**
+```bash
+PYTHONPATH=src python -m lerobot.serving.websocket_policy_server \
+  --host=0.0.0.0 \
+  --port=8011 \
+  --policy.path=/home/results/smolvla/080000/pretrained_model \
+  --policy.device=cuda \
+  --policy.num_steps=6 \
+  --policy.chunk_size=8 \
+  --policy.n_action_steps=10 \
+  --policy.use_cache=true \
+  --policy.seed=42
+```
+
+**监控进程资源**：`./monitor_websocket_server.sh 2`
+**结束服务**：`pkill -f "websocket_policy_server"`
+
+### 客户端
+```bash
+pip install openpi-client
+```
+
+```python
 from openpi_client import websocket_client_policy, image_tools
 
-client = websocket_client_policy.WebsocketClientPolicy(host="192.168.1.100", port=8000)
+client = websocket_client_policy.WebsocketClientPolicy(host="192.168.1.100", port=8011)
 observation = {
     "observation/image": image_tools.convert_to_uint8(image_tools.resize_with_pad(img, 224, 224)),
     "observation/state": state,
     "prompt": "Pick up the cube"
-  }
+}
 action_chunk = client.infer(observation)["actions"]
 ```
 

@@ -58,14 +58,31 @@ def get_safe_torch_device(try_device: str, log: bool = False) -> torch.device:
     """Given a string, return a torch.device with checks on whether the device is available."""
     try_device = str(try_device)
     if try_device.startswith("cuda"):
-        assert torch.cuda.is_available()
-        device = torch.device(try_device)
+        if torch.cuda.is_available():
+            device = torch.device(try_device)
+        else:
+            if torch.backends.mps.is_available():
+                device = torch.device("mps")
+                if log:
+                    logging.warning("CUDA not available. Using MPS.")
+            else:
+                device = torch.device("cpu")
+                if log:
+                    logging.warning("CUDA not available. Using CPU, this will be slow.")
     elif try_device == "mps":
-        assert torch.backends.mps.is_available()
-        device = torch.device("mps")
+        if torch.backends.mps.is_available():
+            device = torch.device("mps")
+        else:
+            device = torch.device("cpu")
+            if log:
+                logging.warning("MPS not available. Using CPU.")
     elif try_device == "xpu":
-        assert torch.xpu.is_available()
-        device = torch.device("xpu")
+        if torch.xpu.is_available():
+            device = torch.device("xpu")
+        else:
+            device = torch.device("cpu")
+            if log:
+                logging.warning("XPU not available. Using CPU.")
     elif try_device == "cpu":
         device = torch.device("cpu")
         if log:
