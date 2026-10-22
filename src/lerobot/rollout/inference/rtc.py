@@ -41,6 +41,7 @@ from lerobot.processor import (
     RelativeActionsProcessorStep,
 )
 from lerobot.utils.feature_utils import build_dataset_frame
+from lerobot.utils.jta import get_recorder, use_recorder
 
 from ..robot_wrapper import ThreadSafeRobot
 from .base import InferenceEngine
@@ -185,13 +186,20 @@ class RTCInferenceEngine(InferenceEngine):
             "robot_type": self._robot.robot_type,
         }
         self._shutdown_event.clear()
+        recorder = get_recorder()
         self._rtc_thread = Thread(
-            target=self._rtc_loop,
+            target=self._rtc_loop if recorder is None else self._rtc_loop_observed,
+            args=() if recorder is None else (recorder,),
             daemon=True,
             name="RTCInference",
         )
         self._rtc_thread.start()
         logger.info("RTC inference thread started")
+
+    def _rtc_loop_observed(self, recorder) -> None:
+        # L-RJ/U3: ContextVar state must be explicitly propagated into the existing worker.
+        with use_recorder(recorder):
+            self._rtc_loop()
 
     def stop(self) -> None:
         """Signal the RTC thread to stop and wait for it."""
@@ -254,6 +262,8 @@ class RTCInferenceEngine(InferenceEngine):
             warmup_required = max(1, self._compile_warmup_inferences) if self._use_torch_compile else 0
             inference_count = 0
             consecutive_errors = 0
+            recorder = get_recorder()
+            request_id = 0
 
             while not self._shutdown_event.is_set():
                 if not self._policy_active.is_set():
@@ -312,6 +322,26 @@ class RTCInferenceEngine(InferenceEngine):
                         processed = self._postprocessor(actions).squeeze(0)
                         new_latency = time.perf_counter() - current_time
                         new_delay = math.ceil(new_latency / time_per_chunk)
+                        if recorder is not None:
+                            # Keep evidence serialization outside the original latency measurement.
+                            request_id += 1
+                            recorder.record(
+                                "inference.request",
+                                "rollout.rtc",
+                                request_id=request_id,
+                                state_names=list(
+                                    self._hw_features.get("observation.state", {}).get("names", [])
+                                ),
+                                input_fields=sorted(preprocessed),
+                                emission_stage="after_inference",
+                            )
+                            recorder.record(
+                                "inference.chunk",
+                                "rollout.rtc",
+                                request_id=request_id,
+                                original_shape=list(original.shape),
+                                processed_shape=list(processed.shape),
+                            )
 
                         inference_count += 1
                         consecutive_errors = 0
@@ -321,7 +351,10 @@ class RTCInferenceEngine(InferenceEngine):
                         else:
                             latency_tracker.add(new_latency)
 
-                        queue.merge(original, processed, new_delay, idx_before)
+                        if recorder is None:
+                            queue.merge(original, processed, new_delay, idx_before)
+                        else:
+                            queue.merge(original, processed, new_delay, idx_before, request_id=request_id)
 
                         if (
                             is_warmup

@@ -21,6 +21,7 @@ and :class:`DatasetContext` — assembled into :class:`RolloutContext`.
 
 from __future__ import annotations
 
+import inspect
 import logging
 from dataclasses import dataclass, field
 from threading import Event
@@ -47,6 +48,7 @@ from lerobot.processor.relative_action_processor import RelativeActionsProcessor
 from lerobot.robots import make_robot_from_config
 from lerobot.teleoperators import Teleoperator, make_teleoperator_from_config
 from lerobot.utils.feature_utils import combine_feature_dicts, hw_to_dataset_features
+from lerobot.utils.jta import get_recorder
 
 from .configs import BaseStrategyConfig, DAggerStrategyConfig, RolloutConfig
 from .inference import (
@@ -172,11 +174,22 @@ def build_rollout_context(
     fails fast without touching the robot.
     """
     is_rtc = isinstance(cfg.inference, RTCInferenceConfig)
+    recorder = get_recorder()
 
     # --- 1. Policy (heavy I/O, but no hardware yet) -------------------
     logger.info("Loading policy from '%s'...", cfg.policy.pretrained_path)
     policy_config = cfg.policy
     policy_class = get_policy_class(policy_config.type)
+    # JTA U1: preserve the requested identity separately from loader evidence.
+    if recorder is not None:
+        recorder.record(
+            "policy_load_requested",
+            "rollout.context",
+            source=str(policy_config.pretrained_path),
+            requested_revision=getattr(policy_config, "pretrained_revision", None),
+            requested_device=str(cfg.device),
+            backend=cfg.inference.type,
+        )
 
     if hasattr(policy_config, "compile_model"):
         policy_config.compile_model = cfg.use_torch_compile
@@ -200,6 +213,25 @@ def build_rollout_context(
         policy = policy_class.from_pretrained(policy_config.pretrained_path, config=policy_config)
 
     if is_rtc:
+        # JTA U2: a compatible call signature alone does not establish RTC semantics.
+        if recorder is not None:
+            try:
+                signature = inspect.signature(policy.predict_action_chunk)
+            except Exception:
+                accepts_rtc_arguments = None
+            else:
+                try:
+                    signature.bind(object(), inference_delay=0, prev_chunk_left_over=None)
+                    accepts_rtc_arguments = True
+                except TypeError:
+                    accepts_rtc_arguments = False
+            recorder.record(
+                "rtc_compatibility",
+                "rollout.context",
+                policy_type=policy_config.type,
+                accepts_rtc_arguments=accepts_rtc_arguments,
+                semantic_support=None,
+            )
         policy.config.rtc_config = cfg.inference.rtc
         if hasattr(policy, "init_rtc_processor"):
             policy.init_rtc_processor()
@@ -216,9 +248,32 @@ def build_rollout_context(
                     "mode": cfg.torch_compile_mode,
                     "options": {"triton.cudagraphs": False},
                 }
+                if recorder is not None:
+                    recorder.record(
+                        "compile_attempted",
+                        "rollout.context",
+                        method="predict_action_chunk",
+                        backend=cfg.torch_compile_backend,
+                        mode=cfg.torch_compile_mode,
+                        options={"triton.cudagraphs": False},
+                    )
                 policy.predict_action_chunk = torch.compile(policy.predict_action_chunk, **compile_kwargs)
+                if recorder is not None:
+                    recorder.record(
+                        "compile_configured",
+                        "rollout.context",
+                        method="predict_action_chunk",
+                        backend_executed=None,
+                    )
                 logger.info("torch.compile applied to predict_action_chunk")
         except Exception as e:
+            if recorder is not None:
+                recorder.record(
+                    "compile_failed",
+                    "rollout.context",
+                    method="predict_action_chunk",
+                    error_type=type(e).__name__,
+                )
             logger.warning("Failed to apply torch.compile: %s", e)
 
     # --- 2. Robot-side processors (user-supplied or defaults) --------
@@ -430,6 +485,14 @@ def build_rollout_context(
         compile_warmup_inferences=cfg.compile_warmup_inferences,
         shutdown_event=shutdown_event,
     )
+    if recorder is not None:
+        recorder.record(
+            "backend_created",
+            "rollout.context",
+            backend=cfg.inference.type,
+            use_torch_compile=cfg.use_torch_compile,
+            engine_compile_flag=getattr(inference_strategy, "_use_torch_compile", None),
+        )
 
     # --- 8. Assemble ---------------------------------------------------
     logger.info("Rollout context assembled successfully")

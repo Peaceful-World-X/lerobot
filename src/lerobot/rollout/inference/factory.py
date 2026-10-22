@@ -31,6 +31,7 @@ import draccus
 from lerobot.policies.pretrained import PreTrainedPolicy
 from lerobot.policies.rtc.configuration_rtc import RTCConfig
 from lerobot.processor import PolicyProcessorPipeline
+from lerobot.utils.jta import get_recorder
 
 from ..robot_wrapper import ThreadSafeRobot
 from .base import InferenceEngine
@@ -98,6 +99,16 @@ def create_inference_engine(
 ) -> InferenceEngine:
     """Instantiate the appropriate inference engine from a config object."""
     logger.info("Creating inference engine: %s", config.type)
+    recorder = get_recorder()
+    if recorder is not None:
+        recorder.record(
+            "inference.configured",
+            "rollout.factory",
+            backend=config.type,
+            hardware_state_names=list(hw_features.get("observation.state", {}).get("names", [])),
+            dataset_state_names=list(dataset_features.get("observation.state", {}).get("names", [])),
+            ordered_action_keys=list(ordered_action_keys),
+        )
     if isinstance(config, SyncInferenceConfig):
         return SyncInferenceEngine(
             policy=policy,

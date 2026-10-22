@@ -30,6 +30,7 @@ from lerobot.optim import LRSchedulerConfig, OptimizerConfig
 from lerobot.utils.constants import ACTION, OBS_STATE
 from lerobot.utils.device_utils import auto_select_torch_device, is_amp_available, is_torch_device_available
 from lerobot.utils.hub import HubMixin
+from lerobot.utils.jta import get_recorder
 
 from .types import FeatureType, PolicyFeature
 
@@ -181,6 +182,14 @@ class PreTrainedConfig(draccus.ChoiceRegistry, HubMixin, abc.ABC):  # type: igno
         **policy_kwargs: Any,
     ) -> T:
         model_id = str(pretrained_name_or_path)
+        recorder = get_recorder()
+        if recorder is not None:
+            recorder.record(
+                "policy_config_load_call",
+                "configs.policies",
+                source=model_id,
+                revision_argument=revision,
+            )
         config_file: str | None = None
         if Path(model_id).is_dir():
             if CONFIG_NAME in os.listdir(model_id):
@@ -205,6 +214,13 @@ class PreTrainedConfig(draccus.ChoiceRegistry, HubMixin, abc.ABC):  # type: igno
                     f"{CONFIG_NAME} not found on the HuggingFace Hub in {model_id}"
                 ) from e
 
+        if recorder is not None:
+            recorder.record(
+                "policy_config_resolved",
+                "configs.policies",
+                path=str(config_file),
+                resolved_revision=None,
+            )
         # HACK: Parse the original config to get the config subclass, so that we can
         # apply cli overrides.
         # This is very ugly, ideally we'd like to be able to do that natively with draccus

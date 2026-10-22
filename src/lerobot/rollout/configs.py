@@ -27,6 +27,7 @@ from lerobot.configs.dataset import DatasetRecordConfig
 from lerobot.robots.config import RobotConfig
 from lerobot.teleoperators.config import TeleoperatorConfig
 from lerobot.utils.device_utils import auto_select_torch_device, is_torch_device_available
+from lerobot.utils.jta import get_recorder
 
 from .inference import InferenceEngineConfig, SyncInferenceConfig
 
@@ -327,6 +328,14 @@ class RolloutConfig:
         policy_path = parser.get_path_arg("policy")
         if policy_path:
             cli_overrides = parser.get_cli_overrides("policy")
+            recorder = get_recorder()
+            if recorder is not None:
+                recorder.record(
+                    "config_load_call",
+                    "rollout.configs",
+                    source=str(policy_path),
+                    revision_argument=None,
+                )
             self.policy = PreTrainedConfig.from_pretrained(policy_path, cli_overrides=cli_overrides)
             self.policy.pretrained_path = policy_path
         if self.policy is None:

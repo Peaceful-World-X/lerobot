@@ -25,6 +25,7 @@ import torch
 from lerobot.policies.pretrained import PreTrainedPolicy
 from lerobot.policies.utils import make_robot_action, prepare_observation_for_inference
 from lerobot.processor import PolicyProcessorPipeline
+from lerobot.utils.jta import get_recorder
 
 from .base import InferenceEngine
 
@@ -112,6 +113,14 @@ class SyncInferenceEngine(InferenceEngine):
                 observation, self._device, self._task, self._robot_type
             )
             observation = self._preprocessor(observation)
+            recorder = get_recorder()
+            if recorder is not None:
+                recorder.record(
+                    "inference.request",
+                    "rollout.sync",
+                    state_names=list(self._dataset_features.get("observation.state", {}).get("names", [])),
+                    input_fields=sorted(observation),
+                )
             action = self._policy.select_action(observation)
             action = self._postprocessor(action)
         action_tensor = action.squeeze(0).cpu()

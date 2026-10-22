@@ -27,6 +27,8 @@ from threading import Lock
 import torch
 from torch import Tensor
 
+from lerobot.utils.jta import get_recorder
+
 from .configuration_rtc import RTCConfig
 
 logger = logging.getLogger(__name__)
@@ -71,13 +73,32 @@ class ActionQueue:
             Tensor | None: The next action (action_dim,) or None if queue is empty.
                           Returns a clone to prevent external modifications.
         """
+        recorder = get_recorder()
         with self.lock:
             if self.queue is None or self.last_index >= len(self.queue):
                 return None
 
             action = self.queue[self.last_index]
             self.last_index += 1
-            return action.clone()
+            result = action.clone()
+            if recorder is not None:
+                taken_index = self.last_index - 1
+                remaining = len(self.queue) - self.last_index
+                origins = getattr(self, "_jta_origins", None)
+                origin = (
+                    origins[taken_index] if origins is not None and len(origins) == len(self.queue) else None
+                )
+        if recorder is not None:
+            recorder.record(
+                "queue.take",
+                "rtc.action_queue",
+                queue_id=id(self),
+                index=taken_index,
+                remaining=remaining,
+                request_id=origin[0] if origin is not None else None,
+                chunk_index=origin[1] if origin is not None else None,
+            )
+        return result
 
     def clear(self) -> None:
         """Clear queued actions and reset consumption index."""
@@ -85,6 +106,8 @@ class ActionQueue:
             self.queue = None
             self.original_queue = None
             self.last_index = 0
+            if hasattr(self, "_jta_origins"):
+                self._jta_origins = None
 
     def qsize(self) -> int:
         """Get the number of remaining actions in the queue.
@@ -150,6 +173,8 @@ class ActionQueue:
         processed_actions: Tensor,
         real_delay: int,
         action_index_before_inference: int | None = None,
+        *,
+        request_id: int | None = None,
     ):
         """Merge new actions into the queue.
 
@@ -162,15 +187,51 @@ class ActionQueue:
             processed_actions: Post-processed actions for robot (time_steps, action_dim).
             real_delay: Number of time steps of inference delay.
             action_index_before_inference: Index before inference started, for validation.
+            request_id: Optional observation-only producer identity; never changes queue behavior.
         """
+        recorder = get_recorder()
+        if recorder is not None:
+            new_origins = [(request_id, index) for index in range(len(processed_actions))]
         with self.lock:
             delay = self._check_and_resolve_delays(real_delay, action_index_before_inference)
+            if recorder is not None:
+                # L-RJ/U2/U3: capture the actual decision under the existing lock; emit outside it.
+                facts = {
+                    "queue_id": id(self),
+                    "request_id": request_id,
+                    "rtc_enabled": self.cfg.enabled,
+                    "reported_delay": real_delay,
+                    "resolved_delay": delay,
+                    "index_before_inference": action_index_before_inference,
+                    "index_at_merge": self.last_index,
+                    "original_length": len(original_actions),
+                    "processed_length": len(processed_actions),
+                }
+                previous_origins = getattr(self, "_jta_origins", None)
+                previous_length = 0 if self.queue is None else len(self.queue)
+                previous_tail = (
+                    previous_origins[self.last_index :]
+                    if previous_origins is not None and len(previous_origins) == previous_length
+                    else [None] * (previous_length - self.last_index)
+                )
 
             if self.cfg.enabled:
                 self._replace_actions_queue(original_actions, processed_actions, delay)
-                return
-
-            self._append_actions_queue(original_actions, processed_actions)
+            else:
+                self._append_actions_queue(original_actions, processed_actions)
+            if recorder is not None:
+                facts["applied_skip"] = len(processed_actions) - len(self.queue) if self.cfg.enabled else 0
+                facts["original_applied_skip"] = (
+                    len(original_actions) - len(self.original_queue) if self.cfg.enabled else 0
+                )
+                self._jta_origins = (
+                    new_origins[facts["applied_skip"] :] if self.cfg.enabled else previous_tail + new_origins
+                )
+                facts["remaining"] = len(self.queue) - self.last_index
+            elif hasattr(self, "_jta_origins"):
+                self._jta_origins = None
+        if recorder is not None:
+            recorder.record("queue.merge", "rtc.action_queue", **facts)
 
     def _replace_actions_queue(self, original_actions: Tensor, processed_actions: Tensor, real_delay: int):
         """Replace the queue with new actions (RTC mode).

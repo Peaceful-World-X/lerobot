@@ -48,6 +48,7 @@ from lerobot.configs import PipelineFeatureType, PolicyFeature
 from lerobot.types import EnvAction, EnvTransition, PolicyAction, RobotAction, RobotObservation, TransitionKey
 from lerobot.utils.constants import HF_LEROBOT_HOME
 from lerobot.utils.hub import HubMixin
+from lerobot.utils.jta import get_recorder
 
 from .converters import batch_to_transition, create_transition, transition_to_batch
 
@@ -713,6 +714,15 @@ class DataProcessorPipeline[TInput, TOutput](HubMixin):
             ProcessorMigrationError: If the model requires migration to processor format.
         """
         model_id = str(pretrained_model_name_or_path)
+        recorder = get_recorder()
+        if recorder is not None:
+            recorder.record(
+                "processor_load_call",
+                "processor.pipeline",
+                source=model_id,
+                config_filename=config_filename,
+                revision_argument=revision,
+            )
         hub_download_kwargs = {
             "force_download": force_download,
             "resume_download": resume_download,
@@ -1187,11 +1197,22 @@ class DataProcessorPipeline[TInput, TOutput](HubMixin):
             return
 
         state_filename = step_entry["state_file"]
+        recorder = get_recorder()
 
         # Try local file first
         if base_path and (base_path / state_filename).exists():
             state_path = str(base_path / state_filename)
+            source_kind = "local"
         else:
+            if recorder is not None:
+                recorder.record(
+                    "processor_state_hub_call",
+                    "processor.pipeline",
+                    source=model_id,
+                    filename=state_filename,
+                    local_source=Path(model_id).exists(),
+                    revision_argument=hub_download_kwargs.get("revision"),
+                )
             # Download from Hub
             state_path = hf_hub_download(
                 repo_id=model_id,
@@ -1199,7 +1220,18 @@ class DataProcessorPipeline[TInput, TOutput](HubMixin):
                 repo_type="model",
                 **hub_download_kwargs,
             )
+            source_kind = "hub"
 
+        if recorder is not None:
+            recorder.record(
+                "processor_state_resolved",
+                "processor.pipeline",
+                source=model_id,
+                filename=state_filename,
+                source_kind=source_kind,
+                path=str(state_path),
+                resolved_revision=None,
+            )
         step_instance.load_state_dict(load_file(state_path))
 
     @classmethod

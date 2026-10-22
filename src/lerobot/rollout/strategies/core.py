@@ -25,6 +25,7 @@ from lerobot.datasets.utils import DEFAULT_VIDEO_FILE_SIZE_IN_MB
 from lerobot.utils.action_interpolator import ActionInterpolator
 from lerobot.utils.constants import OBS_STR
 from lerobot.utils.feature_utils import build_dataset_frame
+from lerobot.utils.jta import get_recorder
 from lerobot.utils.robot_utils import precise_sleep
 from lerobot.utils.visualization_utils import log_visualization_data
 
@@ -301,5 +302,30 @@ def send_next_action(
         raise ValueError(f"Interpolated tensor length ({len(interp)}) != action keys ({len(ordered_keys)})")
     action_dict = {k: interp[i].item() for i, k in enumerate(ordered_keys)}
     processed = ctx.processors.robot_action_processor((action_dict, obs_raw))
-    ctx.hardware.robot_wrapper.send_action(processed)
+    recorder = get_recorder()
+    if recorder is None:
+        ctx.hardware.robot_wrapper.send_action(processed)
+    else:
+        sent_command = dict(processed)
+        try:
+            ctx.hardware.robot_wrapper.send_action(processed)
+        except Exception as exc:
+            recorder.record(
+                "action.send_failed",
+                "rollout.core",
+                action=sent_command,
+                error_type=type(exc).__name__,
+                confirmation="not_confirmed",
+                source="unresolved",
+            )
+            raise
+    if recorder is not None:
+        # L-RJ/U3: this is the command accepted by send_action, not the preprocessor input or sensor feedback.
+        recorder.record(
+            "action.dispatched",
+            "rollout.core",
+            action=sent_command,
+            confirmation="send_action_returned",
+            source="unresolved",
+        )
     return action_dict

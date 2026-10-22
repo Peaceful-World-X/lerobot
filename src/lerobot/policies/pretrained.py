@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, TypedDict, TypeVar, Unpack
 
 import packaging
 import safetensors
+import torch
 from huggingface_hub import HfApi, ModelCard, ModelCardData, hf_hub_download, save_torch_state_dict
 from huggingface_hub.constants import SAFETENSORS_SINGLE_FILE
 from huggingface_hub.errors import HfHubHTTPError
@@ -35,6 +36,7 @@ from lerobot.__version__ import __version__
 from lerobot.configs import PreTrainedConfig
 from lerobot.configs.train import TrainPipelineConfig
 from lerobot.utils.hub import HubMixin
+from lerobot.utils.jta import get_recorder
 
 from .utils import log_model_loading_keys
 
@@ -191,10 +193,27 @@ class PreTrainedPolicy(nn.Module, HubMixin, abc.ABC):
                 **kwargs,
             )
         model_id = str(pretrained_name_or_path)
+        recorder = get_recorder()
+        if recorder is not None:
+            recorder.record(
+                "policy_load_call",
+                "policies.pretrained",
+                source=model_id,
+                revision_argument=revision,
+                map_location=str(config.device),
+            )
         instance = cls(config, **kwargs)
         if os.path.isdir(model_id):
             print("Loading weights from local directory")
             model_file = os.path.join(model_id, SAFETENSORS_SINGLE_FILE)
+            if recorder is not None:
+                recorder.record(
+                    "artifact_resolved",
+                    "policies.pretrained",
+                    source_kind="local",
+                    path=str(model_file),
+                    resolved_revision=None,
+                )
             policy = cls._load_as_safetensor(instance, model_file, config.device, strict)
         else:
             try:
@@ -209,6 +228,14 @@ class PreTrainedPolicy(nn.Module, HubMixin, abc.ABC):
                     token=token,
                     local_files_only=local_files_only,
                 )
+                if recorder is not None:
+                    recorder.record(
+                        "artifact_resolved",
+                        "policies.pretrained",
+                        source_kind="hub",
+                        path=str(model_file),
+                        resolved_revision=None,
+                    )
                 policy = cls._load_as_safetensor(instance, model_file, config.device, strict)
             except HfHubHTTPError as e:
                 raise FileNotFoundError(
@@ -229,6 +256,20 @@ class PreTrainedPolicy(nn.Module, HubMixin, abc.ABC):
             kwargs["device"] = map_location
 
         # Load the model with appropriate kwargs
+        recorder = get_recorder()
+        if recorder is not None:
+            recorder.record(
+                "safetensors_load_call",
+                "policies.pretrained",
+                path=str(model_file),
+                map_location=str(map_location),
+                device_argument=str(kwargs.get("device", "cpu")),
+                cuda_current_device=(
+                    torch.cuda.current_device()
+                    if str(map_location).startswith("cuda") and torch.cuda.is_available()
+                    else None
+                ),
+            )
         missing_keys, unexpected_keys = load_model_as_safetensor(model, model_file, **kwargs)
         log_model_loading_keys(missing_keys, unexpected_keys)
 
